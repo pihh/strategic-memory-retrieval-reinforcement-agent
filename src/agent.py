@@ -241,7 +241,7 @@ class TraceRL:
 
         
         
-    def learn(self, total_timesteps=2000, log_interval=100):
+    def learn(self, total_timesteps=2000, =100):
         steps = 0
         episodes = 0
         all_returns = []

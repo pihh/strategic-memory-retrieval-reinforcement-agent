@@ -345,6 +345,7 @@ class StrategicTradingEnv(gym.Env):
         self.step_idx += 1
         self.episode_length+=1
         self.episode_reward+=reward
+        info["oracle_action"] = int(price_change > 0)
         if done:
             info["episode"] = {
                 "r": float(self.episode_reward),
@@ -414,7 +415,7 @@ class StrategicTradingEnv(gym.Env):
         #title = f"Performance for {symbol}"
         title =  f"<b>Performance Tracking</b><br><span style='font-size:14px;color:gray;'>{symbol} | 2024-11-19 → 2024-12-17</span><br><span style='font-size:14px;'>Agent Efficiency{efficiency:.2f}% </span>"
         df = pd.DataFrame({
-            "step": list(range(self.episode_length)),
+            "step": list(range(len(self.market_history))),
             "market":self.market_history,
             "wallet": self.wallet_history,
             "oracle": self.oracle_history  ,
@@ -482,3 +483,4 @@ class StrategicTradingEnv(gym.Env):
         )
         
         fig.show()
+
