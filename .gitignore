@@ -1,0 +1,10 @@
+# Data files
+*.csv
+*.db
+
+# Environment configs
+*.env
+
+# Model checkpoints
+*.pt
+*.zip

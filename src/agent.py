@@ -8,11 +8,15 @@ import torch.nn.functional as F
 from torch.distributions import Categorical
 from tabulate import tabulate
 
-from core_modules import RewardNormalizer, StateCounter, RNDModule
-from core_calculations import compute_gae, compute_explained_variance
-from callbacks import print_sb3_style_log_box
+from src.core_modules import RewardNormalizer, StateCounter, RNDModule
+from src.core_calculations import compute_gae, compute_explained_variance
+from src.callbacks import print_sb3_style_log_box
 
-from constants import DEFAULT_DEVICE
+from src.constants import DEFAULT_DEVICE
+from src.motif import mine_motifs_from_buffer
+
+
+MINING_INTERVAL = 100 
 
 class TraceRL:
     """
@@ -351,9 +355,17 @@ class TraceRL:
                                 ["N updates", episodes]]
                         
                         print(tabulate(table ,tablefmt="rounded_outline" , headers=["Early Stop",""]))
-                        return
-                    
-                # LOGGING (SB3-STYLE) =====================
+                        return steps
+
+                if hasattr(self.memory, 'motif_bank') and hasattr(self, 'get_episodic_buffer'):
+                    if episodes > 0 and episodes % MINING_INTERVAL == 0:
+                        mine_motifs_from_buffer(
+                            self.get_episodic_buffer(),
+                            self.memory.motif_bank,
+                            motif_len=self.memory.motif_bank.motif_len,
+                            n_motifs=self.memory.motif_bank.n_motifs
+                        )
+                                # LOGGING (SB3-STYLE) =====================
                 if episodes % log_interval == 0 and self.verbose == 1:
                     elapsed = int(time.time() - start_time)
                     mean_rew = np.mean(self.episode_rewards[-log_interval:])
@@ -489,12 +501,14 @@ class TraceRL:
             std_return (float): Std deviation of rewards.
         """
         returns = []
+        infos=[]
         for _ in range(n_episodes):
             obs, _ = self.env.reset()
             self.trajectory_buffer = []
             done = False
             total_reward = 0.0
             last_reward = 0.0
+            info = {}
             while not done:
                 action = self.predict(obs, deterministic=deterministic, reward=last_reward)
                 obs, reward, done, _, _ = self.env.step(action)
@@ -502,11 +516,20 @@ class TraceRL:
                 last_reward = reward
                 if done:
                     self.trajectory_buffer = []
+                    if hasattr(self.env,'wallet_history'):
+                        info['ticker']=self.env.df['symbol'].iloc[0]
+                        info['wallet']= self.env.wallet_history[-1]
+                        info['market']= self.env.market_history[-1]
+                        info['oracle']= self.env.oracle_history[-1]
+                        info['anti']= self.env.anti_oracle_history[-1]
+                    infos.append(info)
+
             returns.append(total_reward)
         mean_return = np.mean(returns)
         std_return = np.std(returns)
+
         if verbose:
             print(f"Evaluation over {n_episodes} episodes: mean return {mean_return:.2f}, std {std_return:.2f}")
-        return mean_return, std_return
+        return mean_return, std_return, infos
 
 

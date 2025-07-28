@@ -3,8 +3,8 @@ import torch
 import torch.nn as nn
 import numpy as np
 
-from core_calculations import validate_memory_size
-from constants import DEFAULT_MEMORY_DIMENSION, DEFAULT_TRAJECTORY_LENGTH, DEFAULT_MEMORY_ENTRIES, DEFAULT_DEVICE
+from src.core_calculations import validate_memory_size
+from src.constants import DEFAULT_MEMORY_DIMENSION, DEFAULT_TRAJECTORY_LENGTH, DEFAULT_MEMORY_ENTRIES, DEFAULT_DEVICE
 
 class BaseMemoryBufferV0(nn.Module):
     def __init__(self, *args, **kwargs):
@@ -138,13 +138,14 @@ class StrategicMemoryBufferV0(BaseMemoryBufferV0):
 
 
 
-import torch
-import torch.nn as nn
-import numpy as np
+
 
 class BaseMemoryBuffer(nn.Module):
     def __init__(self, *args, **kwargs):
         super().__init__()
+        self.write_enabled = True
+        self.read_enabled = True
+
 
     def get_last_attention(self):
         """Return the latest attention weights, if available."""
@@ -203,6 +204,8 @@ class StrategicMemoryBuffer(BaseMemoryBuffer):
         """
         Stores a new trajectory/outcome. If full, replaces the least useful slot.
         """
+        if not self.write_enabled:
+            return
         traj_np = np.array([np.concatenate([obs, [action], [reward]]) for obs, action, reward in trajectory], dtype=np.float32)
         traj = torch.from_numpy(traj_np).to(self.device)
         traj_proj = self.embedding_proj(traj)
@@ -225,7 +228,8 @@ class StrategicMemoryBuffer(BaseMemoryBuffer):
             self._entry_indices[idx_remove] = idx_remove
 
     def retrieve(self, context_trajectory):
-        if len(self.entries) == 0:
+
+        if len(self.entries) == 0 or not self.read_enabled:
             self.last_attn = None
             return torch.zeros(self.mem_dim, device=self.device), None, None
         traj_np = np.array([np.concatenate([obs, [action], [reward]]) for obs, action, reward in context_trajectory], dtype=np.float32)
@@ -271,9 +275,9 @@ class StrategicMemoryBuffer(BaseMemoryBuffer):
         """
         Attend over memory entries using a custom query vector (not trajectory context).
         """
-        if len(self.entries) == 0:
+        if len(self.entries) == 0 or not self.read_enabled:
             self.last_attn = None
-            return torch.zeros(self.mem_dim, device=self.device), None,None
+            return torch.zeros(self.mem_dim, device=self.device), None, None
         mem_embeddings = torch.stack([e['embedding'] for e in self.entries])  # [N, mem_dim]
         attn_logits = torch.matmul(mem_embeddings, custom_query)
         attn = torch.softmax(attn_logits, dim=0)
@@ -381,9 +385,14 @@ class CombinedMemoryModule(BaseMemoryBuffer):
         self.episodic_buffer = episodic_buffer
         self.motif_bank = motif_bank
         self.last_attn = None
+        self.write_enabled = True
+        self.read_enabled = True
 
 
     def retrieve(self, context_trajectory):
+        if not self.read_enabled:
+            self.last_attn = None
+            return torch.zeros(self.episodic_buffer.mem_dim + self.motif_bank.mem_dim, device=self.episodic_buffer.device), None, None
         motif_readout, motif_attn, _ = self.motif_bank.retrieve(context_trajectory)
         epi_readout, epi_attn, _ = self.episodic_buffer.retrieve_with_custom_query(motif_readout)
         combined = torch.cat([epi_readout, motif_readout], dim=-1)
@@ -391,7 +400,9 @@ class CombinedMemoryModule(BaseMemoryBuffer):
         return combined, epi_attn, motif_attn
 
     def add_entry(self, trajectory, outcome):
-        self.episodic_buffer.add_entry(trajectory, outcome)
+        if self.write_enabled:
+            self.episodic_buffer.add_entry(trajectory, outcome)
+            #self.episodic_buffer.add_entry(trajectory, outcome)
         # Motif bank may NOT need this, but later might optionally do motif mining here 
         # For now, only episodic buffer gets new entries
         # If later I want motifs to be updated with experience needs to call and define self.motif_bank.add_entry(trajectory, outcome) 
