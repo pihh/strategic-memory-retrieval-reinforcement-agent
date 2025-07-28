@@ -346,6 +346,7 @@ class StrategicTradingEnv(gym.Env):
         self.episode_length+=1
         self.episode_reward+=reward
         info["oracle_action"] = int(price_change > 0)
+        info["action_taken"] = int(price_change > 0)
         if done:
             info["episode"] = {
                 "r": float(self.episode_reward),
