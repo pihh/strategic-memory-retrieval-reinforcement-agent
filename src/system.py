@@ -8,6 +8,8 @@ import gymnasium as gym
 
 warnings.filterwarnings('ignore')
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '1'  # 0=all, 1=INFO, 2=WARNING, 3=ERROR
+os.environ["cpu_LAUNCH_BLOCKING"] = "1"
+
 
 # ──────────────────────────────────────────────────────────────
 # 1. Seed management to ensure every exp is fair and 
