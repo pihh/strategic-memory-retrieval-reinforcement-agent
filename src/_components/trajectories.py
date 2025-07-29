@@ -26,75 +26,46 @@ class TrajectoryEncoder(nn.Module):
     def __init__(self, embedding_dim: int = 128, device=DEFAULT_DEVICE):
         super().__init__()
         self.embedding_dim = embedding_dim
-        self.device = device 
+        self.device = device
         self.encoder = None
         self._built = False
         self.input_dim = None
         self.to(self.device)
 
-    def build(self, input_dim: int):
-        """
-        Build or rebuild the encoder network for given input shape.
+    def move_to_device(self, device):
+        self.device = device
+        self.to(device)
 
-        Args:
-            input_dim (int): Flattened feature size of input.
-        """
+    def build(self, input_dim: int):
         self.input_dim = input_dim
         self.encoder = nn.Sequential(
             nn.Linear(input_dim, self.embedding_dim),
             nn.ReLU(),
             nn.Linear(self.embedding_dim, self.embedding_dim)
-        )
+        ).to(self.device)
         self._built = True
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """
-        Forward pass for embedding.
+        if not self._built or self.input_dim != x.view(x.size(0), -1).size(1):
+            print(f"[TrajectoryEncoder] Rebuilding: {self.input_dim} → {x.view(x.size(0), -1).size(1)}")
+            self.build(x.view(x.size(0), -1).size(1))
 
-        Args:
-            x (torch.Tensor): Input tensor (B, T*F)
-
-        Returns:
-            torch.Tensor: Embedded output (B, embedding_dim)
-        """
-        if not callable(x.size):
-            print(x)
-            print(f"x.size: {x.size}, callable: {callable(x.size)}")
-        x = x.view(x.size(0), -1)
-        input_dim = x.shape[1]
-
-        if not self._built:
-            self.build(input_dim)
-        elif self.input_dim != input_dim:
-            print(f"[TrajectoryEncoder] Rebuilding encoder: {self.input_dim} → {input_dim}")
-            self.build(input_dim)
-
+        x = x.view(x.size(0), -1).to(self.device)
         return self.encoder(x)
 
     def encode(self, x: torch.Tensor) -> torch.Tensor:
-        """
-        Alias for `forward`, used for consistency.
-        """
         return self.forward(x)
 
     def encode_numpy(self, features: np.ndarray) -> np.ndarray:
-        """
-        Encode a single trajectory in NumPy format.
-
-        Args:
-            features (np.ndarray): Trajectory (T, F) or flat (T*F,)
-
-        Returns:
-            np.ndarray: Embedded vector of shape (embedding_dim,)
-        """
+        self.eval()
         with torch.no_grad():
-            if features.ndim == 2:  # shape (T, F)
+            if features.ndim == 2:  # (T, F)
                 x = torch.tensor(features, dtype=torch.float32).view(1, -1)
-            elif features.ndim == 1:  # shape (T*F,)
+            elif features.ndim == 1:  # (T*F,)
                 x = torch.tensor(features, dtype=torch.float32).view(1, -1)
             else:
                 raise ValueError(f"[TrajectoryEncoder] Unexpected shape: {features.shape}")
-            return self.forward(x).squeeze(0).numpy()
+            return self.forward(x.to(self.device)).squeeze(0).cpu().numpy()
 
 
 # TRAJECTORY COLLECTOR ========================================

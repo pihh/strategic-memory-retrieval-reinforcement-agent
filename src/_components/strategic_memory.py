@@ -22,11 +22,10 @@ class StrategicMemoryEntry:
     features: np.ndarray
     actions: np.ndarray
     outcomes: np.ndarray
-    oracle_score: float = 0.0
-    summary_vector: np.ndarray = field(default_factory=lambda: np.zeros(32))
+    oracle_score: float
+    summary_vector: np.ndarray
     meta: Dict[str, Any] = field(default_factory=dict)
-
-
+    label: int = 0
 
 # Episodic memory buffer with oracle-aligned usefulness scoring -------
 class MemoryBuffer:

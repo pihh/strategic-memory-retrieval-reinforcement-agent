@@ -42,18 +42,28 @@ class FAISSPatternSearchEngine:
 
         # Get embedding dimension from the first memory
         first = self.memory_buffer.memories[0].summary_vector
+
         if not isinstance(first, np.ndarray):
             raise ValueError(f"[FAISS] summary_vector must be np.ndarray, got {type(first)}")
 
+        # Flatten first vector if needed
+        first = first.squeeze()
         dim = first.shape[0]
 
         # Build flat L2 index
         self.index = faiss.IndexFlatL2(dim)
-        vectors = np.array(
-            [m.summary_vector for m in self.memory_buffer.memories],
-            dtype='float32'
-        )
+
+        # Safely stack all summary vectors
+        vectors = np.array([
+            m.summary_vector.squeeze() if m.summary_vector.ndim > 1 else m.summary_vector
+            for m in self.memory_buffer.memories
+        ], dtype='float32')
+
+        if vectors.ndim != 2 or vectors.shape[1] != dim:
+            raise ValueError(f"[FAISS] Summary vectors must be shape (N, {dim}), got {vectors.shape}")
+
         self.index.add(vectors)
+
 
     def retrieve_with_similarity(self, features: np.ndarray):
         """

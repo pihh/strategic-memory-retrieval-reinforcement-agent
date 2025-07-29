@@ -183,8 +183,21 @@ class AdvisorFeatureWrapper(Wrapper):
             rewards = np.array(self.traj_rewards[-self.context_len:])
             oracles = np.array(self.oracle_actions[-self.context_len:])
             oracle_score = float(np.sum(rewards))
-            summary = self.encoder.encode_numpy(features)
+            #summary = self.encoder.encode_numpy(features)
+            # Debug: print where features is being processed
+            #print(f"[DEBUG] features type: {type(features)} | dtype: {features.dtype}")
 
+            # Convert to torch tensor manually and check device
+            #features_tensor = torch.tensor(features, dtype=torch.float32)
+            features_tensor = torch.tensor(features, dtype=torch.float32)
+            if hasattr(self.encoder, 'device'):
+                features_tensor = features_tensor.to(self.encoder.device)
+            else:
+                self.encoder.to(DEFAULT_DEVICE)
+                features_tensor = features_tensor.to(DEFAULT_DEVICE)
+
+            # Encode
+            summary = self.encoder(features_tensor.unsqueeze(0)).detach().cpu().numpy()
             final_info = self.infos[-1] if self.infos else {}
             meta = {
                 "trajectory_len": len(self.traj_obs),
@@ -242,17 +255,17 @@ import torch.nn.functional as F
 import torch.optim as optim
 from tqdm import trange
 import numpy as np
-
 class OfflineMemoryTrainer(nn.Module):
-    def __init__(self, encoder, attention_module, memory_buffer,search_engine, device=DEFAULT_DEVICE, top_k=32):
+    def __init__(self, encoder, attention_module, memory_buffer, search_engine, device=DEFAULT_DEVICE, top_k=5):
         super().__init__()
         self.encoder = encoder.to(device)
         self.attn = attention_module.to(device)
-        self.memory = memory_buffer
+        self.memory_buffer = memory_buffer
         self.top_k = top_k
         self.device = device
         self.search_engine = search_engine
-        self.triplet_sampler = MemoryTripletSampler(self.memory.memories)
+        self.triplet_sampler = MemoryTripletSampler(self.memory_buffer.memories)
+        self.triplet_loss = triplet_loss
         self.optimizer = optim.Adam(
             list(self.encoder.parameters()) + list(self.attn.parameters()), lr=1e-4
         )
@@ -260,70 +273,84 @@ class OfflineMemoryTrainer(nn.Module):
     def sample_batch(self, batch_size=64):
         triplets = self.triplet_sampler.sample_batch(batch_size=batch_size)
 
-        anchors = torch.tensor(np.stack([t[0].features for t in triplets]), dtype=torch.float32).to(self.device)
-        positives = torch.tensor(np.stack([t[1].features for t in triplets]), dtype=torch.float32).to(self.device)
-        negatives = torch.tensor(np.stack([t[2].features for t in triplets]), dtype=torch.float32).to(self.device)
+        def to_tensor(batch):
+            batch_np = np.stack(batch).astype(np.float32)
+            return torch.tensor(batch_np, device=self.device)
 
-        anchor_labels = [t[0].label for t in triplets]
-        positive_labels = [t[1].label for t in triplets]
+        anchors_np   = [t[0].features for t in triplets]
+        positives_np = [t[1].features for t in triplets]
+        negatives_np = [t[2].features for t in triplets]
+
+        anchors   = to_tensor(anchors_np)
+        positives = to_tensor(positives_np)
+        negatives = to_tensor(negatives_np)
+
+        anchor_labels   = [getattr(t[0], "label", 0) for t in triplets]
+        positive_labels = [getattr(t[1], "label", 0) for t in triplets]
 
         return anchors, positives, negatives, anchor_labels, positive_labels
 
     def attention_supervision_loss(self, context_emb, topk_memory_vecs, topk_labels, temperature=0.1):
-        """
-        context_emb:     [B, D]
-        topk_memory_vecs: [B, K, D]
-        topk_labels:     list of [K] binary labels (0 or 1) per batch item
-        """
+        if topk_memory_vecs.ndim != 3:
+            raise ValueError(f"[attn_loss] Expected topk_memory_vecs with 3 dims (B, K, D), got shape {topk_memory_vecs.shape}")
         B, K, D = topk_memory_vecs.shape
+
         _, attn_weights = self.attn(context_emb, topk_memory_vecs)  # [B, K]
 
-        # Convert labels to tensor
         target_weights = torch.stack([
             F.softmax(torch.tensor(labels, dtype=torch.float32) / temperature, dim=-1)
             for labels in topk_labels
         ]).to(self.device)
 
-        loss = F.kl_div(attn_weights.log(), target_weights, reduction='batchmean')
-        return loss
+        return F.kl_div((attn_weights + 1e-8).log(), target_weights, reduction='batchmean')
 
     def train_epoch(self, batch_size=64):
         self.encoder.train()
         self.attn.train()
-        anchors, positives, negatives, _, _ = self.sample_batch(batch_size)
 
-        anchor_emb = self.encoder(anchors)
-        pos_emb = self.encoder(positives)
-        neg_emb = self.encoder(negatives)
+        anchors, positives, negatives, anchor_labels, _ = self.sample_batch(batch_size=batch_size)
 
-        loss_triplet = triplet_loss(anchor_emb, pos_emb, neg_emb)
+        anchor_emb   = self.encoder(anchors)
+        positive_emb = self.encoder(positives)
+        negative_emb = self.encoder(negatives)
 
-        # === Attention training
-        context_emb = anchor_emb.detach()
+        loss_triplet = self.triplet_loss(anchor_emb, positive_emb, negative_emb)
+
         topk_vectors = []
         topk_labels = []
 
-        for i in range(batch_size):
-            query_np = context_emb[i].detach().cpu().numpy()
-            vectors, meta = self.search_engine.search(query_np, top_k=self.top_k)
-            labels = [m.label for m in meta]
+        for anchor_vector in anchors:
+            context_emb = self.encoder(anchor_vector.unsqueeze(0))  # [1, D]
+            query = context_emb.squeeze(0).detach().cpu().numpy()
 
-            topk_labels.append(labels)
-            topk_vectors.append(torch.tensor(vectors, dtype=torch.float32))
+            topk = self.search_engine.query(query, k=self.top_k)
+            label_seq = [getattr(m, "label", 0) for m in topk]
+            vecs = [np.squeeze(m.summary_vector) for m in topk]  # ✅ fix shape
 
-        topk_tensor = torch.stack(topk_vectors).to(self.device)  # [B, K, D]
-        loss_attn = self.attention_supervision_loss(context_emb, topk_tensor, topk_labels)
+            pad_size = self.top_k - len(vecs)
+            if pad_size > 0:
+                vecs += [np.zeros(self.encoder.embedding_dim, dtype=np.float32)] * pad_size
+                label_seq += [0] * pad_size
+
+            topk_vectors.append(torch.tensor(vecs, dtype=torch.float32))
+            topk_labels.append(label_seq)
+
+        try:
+            topk_tensor = torch.stack(topk_vectors, dim=0).to(self.device)  # [B, K, D]
+        except Exception as e:
+            raise ValueError(f"[train_epoch] Failed to stack topk_vectors: {e}\nShapes: {[v.shape for v in topk_vectors]}")
+
+        loss_attn = self.attention_supervision_loss(anchor_emb, topk_tensor, topk_labels)
 
         total_loss = loss_triplet + 0.5 * loss_attn
-
         self.optimizer.zero_grad()
         total_loss.backward()
         self.optimizer.step()
 
         return {
-            "triplet_loss": loss_triplet.item(),
-            "attn_loss": loss_attn.item(),
-            "total_loss": total_loss.item()
+            "Total": float(total_loss.item()),
+            "Triplet": float(loss_triplet.item()),
+            "Attn": float(loss_attn.item())
         }
 
     def train(self, epochs=10, steps_per_epoch=100):
@@ -333,9 +360,9 @@ class OfflineMemoryTrainer(nn.Module):
                 loss_dict = self.train_epoch()
                 losses.append(loss_dict)
 
-            # Aggregate + log
-            avg = {k: np.mean([l[k] for l in losses]) for k in losses[0]}
-            print(f"[Epoch {epoch+1}] Total={avg['total_loss']:.4f} | Triplet={avg['triplet_loss']:.4f} | Attn={avg['attn_loss']:.4f}")
+            avg = {k: np.mean([d[k] for d in losses]) for k in losses[0]}
+            print(f"[Epoch {epoch+1}] Total={avg['Total']:.4f} | Triplet={avg['Triplet']:.4f} | Attn={avg['Attn']:.4f}")
+
 
 def collect_memory_episodes(env, memory_buffer,episodes=10):
     for _ in range(episodes):
