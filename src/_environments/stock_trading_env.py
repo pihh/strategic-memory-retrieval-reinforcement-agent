@@ -42,7 +42,7 @@ class StrategicTradingEnv(gym.Env):
         meta_lookback=100,
         scaler=None,
         phase=2,
-        scaled_features=['open', 'low', 'close', 'high', 'volume'] # ensures the scaler and features are always on the same order
+        scaled_features=['open', 'low', 'close', 'high', 'volume',"news_volume"] # ensures the scaler and features are always on the same order
     ):
         super().__init__()
 
@@ -57,6 +57,7 @@ class StrategicTradingEnv(gym.Env):
         self.phase = phase
         self.scaler = scaler
         self.scaled_features = scaled_features 
+        self.internal_features = ["time_in_position","position","profit_if_sell"]
 
         self.tickers = list(self.ohlcv_df['symbol'].unique())
         self.ticker_idx = 0
@@ -256,7 +257,7 @@ class StrategicTradingEnv(gym.Env):
             intraday_range ,      # NEW: Intraday price range
 
             # News and external data
-            row['news_volume'],
+            #row['news_volume'],
             row['prob_positive'],
             row['prob_neutral'],
             row['prob_negative'],
@@ -490,3 +491,66 @@ class StrategicTradingEnv(gym.Env):
         
         fig.show()
 
+class StrategicTradingEnvV1(StrategicTradingEnv):
+    """
+    V1 Extension: Adds introspection, tracking, and richer observation support.
+
+    Also, scaler is fit at every reset for the episode itself
+    """
+
+    def reset(self, seed=None, options=None):
+        obs, info = super().reset(seed=seed, options=options)
+        df_to_scale = self.t2_df[self.t2_df['symbol'] == self.current_ticker].copy()
+        df_to_scale = df_to_scale.iloc[:self.meta_lookback]
+
+        self.full_step_history = []  # new: store all step metadata
+        self.scaler = StandardScaler().fit(df_to_scale[self.scaled_features])
+        
+        obs = self._get_obs()
+
+        return obs, info
+
+    def step(self, action):
+        obs, reward, done, truncated, info = super().step(action)
+
+        # Collect custom metrics
+        current_row = self.df.iloc[self.step_idx - 1]  # step_idx already incremented
+        pnl = (current_row['close'] / self.holding_price - 1) if self.position else 0
+        reward_to_go = self._estimate_future_reward()
+
+        # Log full info
+        step_info = {
+            "step_idx": self.step_idx,
+            "date": current_row['date'],
+            "price": current_row['close'],
+            "action": action,
+            "reward": reward,
+            "wallet": self.wallet,
+            "position": self.position,
+            "holding_price": self.holding_price,
+            "pnl": pnl,
+            "reward_to_go": reward_to_go,
+            "time_in_position": self.time_in_position,
+            "oracle_action": info.get("oracle_action", None)
+        }
+
+        self.full_step_history.append(step_info)
+        info.update(step_info)  # Inject enriched info
+        return obs, reward, done, truncated, info
+
+    def _estimate_future_reward(self, horizon=5):
+        """
+        Estimate oracle-normalized reward over next `horizon` steps.
+        Non-causal; only useful for analysis, not in live mode.
+        """
+        if self.step_idx + horizon >= len(self.df):
+            return 0.0
+        future_wallets = []
+        for i in range(1, horizon + 1):
+            future_price = self.df.iloc[self.step_idx + i]['close']
+            if self.position:
+                value = self.wallet * (future_price / self.holding_price)
+            else:
+                value = self.wallet
+            future_wallets.append(value)
+        return np.mean(future_wallets) - self.wallet

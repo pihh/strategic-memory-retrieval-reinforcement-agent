@@ -92,6 +92,7 @@ class TrajectoryCollector:
         self.outcomes = []
 
     def record(self, obs: np.ndarray, action: int, reward: float, outcome: float = None):
+        print(obs.shape,self.feature_dim)
         """
         Record a single step of the trajectory.
 
