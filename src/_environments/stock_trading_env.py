@@ -240,7 +240,9 @@ class StrategicTradingEnv(gym.Env):
         entropy_volume = -np.sum(hist_vol * np.log1p(hist_vol + 1e-8))
         entropy_news = -np.sum(hist_news * np.log1p(hist_news + 1e-8))
         profit_if_sell = (row['close'] / self.holding_price - 1) if self.position == 1 else 0
-
+        rolling_vol = past_df['close'].pct_change().rolling(window=10).std().iloc[-1]
+        volatility_volume = past_df['volume'].pct_change().rolling(window=10).std().iloc[-1]
+        intraday_range = (row['high'] - row['low']) / (row['close'] + 1e-8)
         obs = np.array([
 
             # Market information
@@ -249,6 +251,9 @@ class StrategicTradingEnv(gym.Env):
             price_change,
             overnight_price_change,
             volume_change,
+            rolling_vol,          # NEW: 10-day price volatility
+            volatility_volume,    # NEW: 10-day volume volatility
+            intraday_range ,      # NEW: Intraday price range
 
             # News and external data
             row['news_volume'],
