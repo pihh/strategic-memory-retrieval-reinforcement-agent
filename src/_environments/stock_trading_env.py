@@ -510,7 +510,33 @@ class StrategicTradingEnv(gym.Env):
         current_close = self.df.iloc[step]['close']
         next_close = self.df.iloc[step]['next_close']
         return int(next_close > current_close)
-        
+    def get_oracle_score(self,step:int =None):
+        wallet = np.array(self.wallet_history)
+        market = np.array(self.market_history)
+        oracle = np.array(self.oracle_history)
+        anti = np.array(self.anti_oracle_history)
+
+        def area(a, b):
+            return np.trapz(a - b)
+
+        if len(wallet) > 2:
+            A_now = area(wallet, market)
+            B_now = area(oracle, market)
+            C_now = area(anti, market)
+            denom_now = B_now - C_now
+            eff_now = 100 * (A_now - C_now) / denom_now if denom_now != 0 else 0
+
+            A_prev = area(wallet[:-1], market[:-1])
+            B_prev = area(oracle[:-1], market[:-1])
+            C_prev = area(anti[:-1], market[:-1])
+            denom_prev = B_prev - C_prev
+            eff_prev = 100 * (A_prev - C_prev) / denom_prev if denom_prev != 0 else 0
+
+            reward = (eff_now - eff_prev) / 100  # normalized to [-1, 1]
+        else:
+            reward = 0.0
+        return abs(reward)
+
 class StrategicTradingEnvV1(StrategicTradingEnv):
     """
     V1 Extension: Adds introspection, tracking, and richer observation support.
