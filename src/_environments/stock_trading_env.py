@@ -491,6 +491,26 @@ class StrategicTradingEnv(gym.Env):
         
         fig.show()
 
+    def get_oracle_action(self, step: int = None) -> int:
+        """
+        Returns the oracle action at the given step (default = current).
+        Oracle buys if next_close > current_close, else stays flat.
+
+        Args:
+            step (int, optional): Index in self.df to evaluate. If None, uses current step.
+
+        Returns:
+            int: Oracle action (1 = buy, 0 = hold)
+        """
+        step = self.step_idx if step is None else step
+
+        if step >= len(self.df) - 1:
+            return 0  # No future info
+
+        current_close = self.df.iloc[step]['close']
+        next_close = self.df.iloc[step]['next_close']
+        return int(next_close > current_close)
+        
 class StrategicTradingEnvV1(StrategicTradingEnv):
     """
     V1 Extension: Adds introspection, tracking, and richer observation support.
