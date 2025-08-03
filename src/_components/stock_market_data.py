@@ -55,10 +55,11 @@ class StockMarketDataManager:
     _datasets       = None
 
     @staticmethod
-    def get_conn():
+    def get_conn(db_path=DB_PATH):
         # Connect to SQLite database (shared for now)
         if not StockMarketDataManager._conn:
-            StockMarketDataManager._conn = sqlite3.connect(DB_PATH) 
+            print('[Stock Market Data Manager] New database connection')
+            StockMarketDataManager._conn = sqlite3.connect(db_path) 
         return StockMarketDataManager._conn
 
 
