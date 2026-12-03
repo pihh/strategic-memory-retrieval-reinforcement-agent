@@ -1,86 +1,145 @@
-# Strategic Memory Retrieval: An Agent With Active, Learnable Memory
+# Strategic Memory Retrieval
 
-**Strategic Memory Retrieval** is a reinforcement learning (RL) agent designed for **environments where optimal decisions require remembering and leveraging information from the distant past**—not just recent history. The agent maintains an **external, actively-managed episodic memory** where it stores compressed summaries of entire experiences (trajectories) and learns **which memories to retain and which to discard** as training progresses.
+An experimental reinforcement learning agent with learnable episodic memory.
 
-### The Problem:
+## Motivation
 
-Classic RL agents—like DQN, LSTM PPO, or even transformers—struggle when rewards are delayed, sparse, or depend on events far in the past. In such tasks, remembering the right event, state, or action at the right time is crucial for success. Most RL methods either forget, overfit to short-term cues, or retain irrelevant information, resulting in poor performance on long-horizon, memory-based tasks.
+I started this project in 2025 to explore a question that I find particularly interesting in reinforcement learning: can an agent learn not only how to act, but also what is worth remembering?
 
-### The Solution:
+In partially observable environments, the information required to make a decision may no longer be present in the current observation. Relevant events may have occurred hundreds or even thousands of steps earlier.
 
-Strategic Memory Retrieval **actively learns**:
+Rather than relying exclusively on recurrent hidden states or observation histories, this project explores an alternative approach based on external episodic memory, learnable retention and attention-based retrieval.
 
-- **What to store:** Which episodes or sequences are worth keeping in memory.
-- **What to forget:** Which are unhelpful and can be safely discarded.
-- **How to retrieve:** At every decision point, the agent uses attention to retrieve relevant past experiences from memory and integrates them with the current observation before acting.
+## Research Hypothesis
 
-**All of this is trained end-to-end**, so the agent autonomously discovers how to use its memory buffer for strategic decision-making—**no hints, flags, or engineered memory cues are required**.
+An agent that learns which experiences to retain, discard and retrieve may be better equipped to solve tasks involving long-term dependencies, partial observability and delayed rewards.
 
----
+The objective is to investigate whether memory management can become part of the learning process itself, rather than being entirely defined by predefined retention and retrieval rules.
 
-## **Comparison Table**
+## Architecture
 
-| Feature / Method              | LSTM PPO     | DNC/NTM        | Decision Transformer | GTrXL             | NEC / DND | Neural Map | **Strategic Memory Retrieval** |
-| ----------------------------- | ------------ | -------------- | -------------------- | ----------------- | --------- | ---------- | ------------------------------ |
-| Core Memory Type              | Hidden state | External R/W   | In-Context (GPT)     | Segment history   | kNN table | 2D spatial | Episodic buffer + retention    |
-| Memory Retention              | Fades        | Manual/learned | None                 | History window    | FIFO      | Manual     | _Learnable, optimized_         |
-| Retrieval                     | Implicit     | Soft/explicit  | Implicit             | History attention | kNN/soft  | Soft/read  | _Soft attention_               |
-| Retention Learning            | No           | Partial        | No                   | No                | No        | No         | **Yes**                        |
-| Interpretable Recall          | No           | Hard           | No                   | Some              | Some      | No         | **Yes (attention, use)**       |
-| Persistent Memory             | No           | Partial        | No                   | Partial           | Yes       | Yes        | **Yes**                        |
-| Sequence Length               | Short/medium | Short          | _Long_               | _Long_            | Medium    | Medium     | _Long_                         |
-| No Hints/Flags                | Yes          | Yes            | Yes                  | Yes               | Yes       | Yes        | **Yes**                        |
-| Outperforms on Delayed Reward | ✗            | ±              | ±                    | ±                 | ±         | ±          | **✓✓✓**                        |
+The experimental architecture combines Proximal Policy Optimization (PPO) with internal and external memory mechanisms.
 
----
+The main components are:
 
-## Literature & Reference Models
+- **Policy network:** responsible for action selection.
+- **Internal memory:** maintains information about the current experience.
+- **External episodic memory:** stores compressed representations of previous experiences.
+- **Retention mechanism:** determines which experiences are worth preserving or discarding.
+- **Attention-based retrieval:** identifies past experiences relevant to the current observation.
+- **Value network:** estimates expected future returns.
 
-This agent builds upon and advances the following lines of research:
+The design aims to integrate memory retention and retrieval into the reinforcement learning process.
 
-| **Approach / Paper**                                               | **Core Idea**                                   | **Key Weakness vs This**                                        |
-| ------------------------------------------------------------------ | ----------------------------------------------- | --------------------------------------------------------------- |
-| **DQN/LSTM-based RL**<br>Hausknecht & Stone, 2015                  | RNN hidden state as memory                      | Struggles with long delays, limited memory                      |
-| **Neural Episodic Control**<br>Pritzel et al., 2017                | Non-parametric DND table, kNN retrieval         | No learnable retention, no end-to-end training                  |
-| **Differentiable Neural Computer**<br>Graves et al., 2016          | RNN w/ differentiable read/write memory         | Expensive, hard to scale, hard to tune                          |
-| **Neural Map / Memory-Augmented RL**<br>Parisotto et al., 2018     | Spatially structured memory, soft addressing    | Retention/static, not fully learnable, not cue-driven           |
-| **Unsupervised Predictive Memory**<br>Wayne et al., 2018           | Latent predictive memory for meta-RL            | Memory not explicitly strategic or retained                     |
-| **MERLIN**<br>Wayne et al., 2018                                   | Latent memory with unsupervised auxiliary tasks | Retention not explicit, memory not strategic                    |
-| **Decision Transformer**<br>Chen et al., 2021                      | Uses a GPT-style transformer over trajectory    | No explicit, persistent external memory; not episodic retrieval |
-| **GTrXL (Transformer-XL RL)**<br>Parisotto et al., 2020            | Relational transformer for RL sequence modeling | "Memory" = recent history, not explicit retention or recall     |
-| **MVP: Memory Value Propagation**<br>Oh et al., 2020               | Learnable memory with value propagation         | Not as interpretable, not retention-focused                     |
-| **Recurrent Independent Mechanisms (RIMs)**<br>Goyal et al., 2021  | Modular memory units, attention-based gating    | No persistent, recallable episodic buffer                       |
-| **Active Memory / Episodic Control (EC)**<br>Blundell et al., 2016 | Episodic memory with tabular kNN access         | No differentiable retention, no meta-learning                   |
+### Architecture Overview
 
----
+```mermaid
+flowchart TD
+    A[Current Observation] --> B[Internal Memory]
+    A --> C[Attention-Based Retrieval]
 
-## **Additional References**
+    B --> D[Learnable Retention]
+    D -->|Store or Discard| E[Episodic Memory]
+    E -->|Past Experiences| C
 
-- **Hausknecht & Stone, 2015**: “Deep Recurrent Q-Learning for Partially Observable MDPs”
-- **Pritzel et al., 2017**: “Neural Episodic Control”, [arXiv:1703.01988](https://arxiv.org/abs/1703.01988)
-- **Parisotto et al., 2018**: “Neural Map: Structured Memory for Deep Reinforcement Learning”, [ICLR 2018](https://openreview.net/forum?id=B14TlG-RW)
-- **Wayne et al., 2018**: “Unsupervised Predictive Memory in a Goal-Directed Agent”, [arXiv:1803.10760](https://arxiv.org/abs/1803.10760)
-- **Wayne et al., 2018**: “The Unreasonable Effectiveness of Recurrent Neural Networks in Reinforcement Learning” (MERLIN), [arXiv:1804.00761](https://arxiv.org/abs/1804.00761)
-- **Chen et al., 2021**: “Decision Transformer: Reinforcement Learning via Sequence Modeling”, [arXiv:2106.01345](https://arxiv.org/abs/2106.01345)
-- **Parisotto et al., 2020**: “Stabilizing Transformers for Reinforcement Learning”, [ICML 2020 (GTrXL)](http://proceedings.mlr.press/v119/parisotto20a.html)
-- **Oh et al., 2020**: “Value Propagation Networks”, [ICLR 2020](https://openreview.net/forum?id=B1xSperKvB)
-- **Goyal et al., 2021**: “Recurrent Independent Mechanisms”, [ICLR 2021](https://openreview.net/forum?id=mLcmdlEUxy-)
-- **Blundell et al., 2016**: “Model-Free Episodic Control”, [arXiv:1606.04460](https://arxiv.org/abs/1606.04460)
-- **Graves et al., 2016**: “Hybrid computing using a neural network with dynamic external memory” (DNC), [Nature 2016](https://www.nature.com/articles/nature20101)
-- **Sukhbaatar et al., 2015**: “End-To-End Memory Networks”, [arXiv:1503.08895](https://arxiv.org/abs/1503.08895)
+    B --> F[PPO Actor-Critic]
+    C --> F
 
----
+    F --> G[Action Selection]
+    F --> H[Value Estimation]
 
-## TL;DR;
+    classDef input fill:#334155,color:#fff,stroke:#64748b
+    classDef memory fill:#4c1d95,color:#fff,stroke:#8b5cf6
+    classDef retention fill:#92400e,color:#fff,stroke:#f59e0b
+    classDef network fill:#065f46,color:#fff,stroke:#10b981
 
-- **First to jointly optimize both memory retention (what to keep/discard) and retrieval (what to attend to) in a single, end-to-end RL agent**.
-- **Flexible plug-and-play memory**: Can be swapped for many memory architectures (transformers, graph attention, learned compression).
-- **No task-specific hacks**: Outperforms the above on classic RL memory benchmarks _without using any domain knowledge_ or “cheat” features.
-- **Interpretable, practical, and scalable**: Suitable for real-world problems where “what matters” is unknown and must be discovered.
+    class A input
+    class B,C,E memory
+    class D retention
+    class F,G,H network
+```
 
----
+*Conceptual overview of the proposed memory-augmented PPO architecture.*
 
-**Author:** Filipe Sá  
-**Contact:** filipemotasa@hotmail.com | [GitHub](https://github.com/pihh/)
+## Design Objectives
 
----
+- Learn which experiences are worth remembering.
+- Retrieve relevant information when making decisions.
+- Reduce dependence on recent observations.
+- Investigate long-horizon decision-making.
+- Avoid relying on task-specific memory cues.
+- Support experimentation with alternative memory architectures.
+
+## Related Approaches
+
+The project draws inspiration from established research in memory-augmented reinforcement learning, recurrent networks and attention mechanisms.
+
+| Approach | Memory mechanism |
+|---|---|
+| Recurrent PPO | Recurrent hidden state |
+| Differentiable Neural Computer | Differentiable external memory |
+| Neural Episodic Control | Episodic dictionary and nearest-neighbour retrieval |
+| Neural Map | Spatially structured memory |
+| MERLIN | Predictive latent memory |
+| Decision Transformer | Trajectory-based sequence modelling |
+| GTrXL | Transformer-based history representation |
+| Strategic Memory Retrieval | Episodic memory with learnable retention and attention-based retrieval |
+
+These approaches address memory and decision-making in different ways. The table describes architectural differences rather than relative performance.
+
+## Experimental Evaluation
+
+The proposed architecture is intended to be evaluated on environments where successful decision-making depends on information that is no longer directly observable.
+
+Relevant evaluation criteria include:
+
+- Mean episodic return
+- Task success rate
+- Sample efficiency
+- Performance as observation delays increase
+- Memory utilisation
+- Computational and storage overhead
+- Stability across random seeds
+
+Useful comparisons would include standard PPO, recurrent PPO and alternative memory retention strategies.
+
+Ablation studies would help isolate the contribution of the retention mechanism, external memory and attention-based retrieval.
+
+## Limitations
+
+This repository represents an exploratory research project, not a validated state-of-the-art reinforcement learning system.
+
+Several questions remain open:
+
+- Whether learned retention consistently improves performance over simpler memory strategies.
+- How well the architecture generalises across different environments.
+- How computational costs increase with memory capacity.
+- Whether compressed trajectory representations preserve sufficient information.
+- Whether attention weights provide meaningful insight into the agent's decisions.
+
+Claims of superiority over existing methods require controlled, reproducible experiments.
+
+## References
+
+- Schulman et al. (2017). [Proximal Policy Optimization Algorithms](https://arxiv.org/abs/1707.06347).
+- Hausknecht and Stone (2015). Deep Recurrent Q-Learning for Partially Observable MDPs.
+- Graves et al. (2016). [Hybrid Computing Using a Neural Network with Dynamic External Memory](https://www.nature.com/articles/nature20101).
+- Blundell et al. (2016). [Model-Free Episodic Control](https://arxiv.org/abs/1606.04460).
+- Pritzel et al. (2017). [Neural Episodic Control](https://arxiv.org/abs/1703.01988).
+- Parisotto and Salakhutdinov (2018). Neural Map: Structured Memory for Deep Reinforcement Learning.
+- Wayne et al. (2018). [Unsupervised Predictive Memory in a Goal-Directed Agent (MERLIN)](https://arxiv.org/abs/1803.10760).
+- Parisotto et al. (2020). [Stabilizing Transformers for Reinforcement Learning](https://proceedings.mlr.press/v119/parisotto20a.html).
+- Chen et al. (2021). [Decision Transformer: Reinforcement Learning via Sequence Modeling](https://arxiv.org/abs/2106.01345).
+- Sukhbaatar et al. (2015). [End-To-End Memory Networks](https://arxiv.org/abs/1503.08895).
+
+## Project Status
+
+Independent experimental research project, originally developed in 2025.
+
+## Author
+
+**Filipe Sá**
+
+Senior Software Engineer with a professional background in enterprise AI platforms, frontend architecture and full-stack development.
+
+[GitHub](https://github.com/pihh/) | [Email](mailto:filipemotasa@hotmail.com)
